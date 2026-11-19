@@ -2328,6 +2328,19 @@
 				reg = <0x94c 0xc8>;
 			};
 
+			/*
+			 * EXPERIMENT: stock's kernel writes its
+			 * PIL reloc records at 0xc125000 + 0x94c. Without a
+			 * qcom,pil-reloc-info node qcom_pil_info_store()
+			 * records nothing. Addresses in this node are relative
+			 * to the sram base above, so 0x2594c is stock's
+			 * 0xc12594c.
+			 */
+			pil-reloc@2594c {
+				compatible = "qcom,pil-reloc-info";
+				reg = <0x2594c 0xc8>;
+			};
+
 			diag_dload@c8 {
 				compatible = "qcom,msm-imem-diag-dload";
 				reg = <0xc8 0xc8>;

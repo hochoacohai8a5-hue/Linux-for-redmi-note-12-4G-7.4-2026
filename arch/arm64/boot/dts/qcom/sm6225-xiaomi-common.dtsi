@@ -110,7 +110,7 @@
 
 	sound: sound {
 		compatible = "xiaomi,tapas-sndcard";
-		model = "Xiaomi-Redmi-Note-12-4G";
+		model = "Xiaomi-Redmi-Note-12";
 		audio-routing =
 			"SpkrLeft IN", "AUX",
 			"Speaker", "SpkrLeft OUT",

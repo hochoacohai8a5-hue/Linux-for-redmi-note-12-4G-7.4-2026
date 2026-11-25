@@ -16,7 +16,7 @@
 #include "sm6225-xiaomi-charger.dtsi"
 
 / {
-	model = "Xiaomi Redmi Note 12 4G NFC";
+	model = "Xiaomi Redmi Note 12";
 	compatible = "xiaomi,topaz", "qcom,sm6225";
 	chassis-type = "handset";
 

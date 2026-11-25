@@ -3,21 +3,19 @@
  * Copyright (c) 2026, onurbuber@engineer.com
  */
 /*
- * Xiaomi Redmi Note 12 4G - the charge pumps. The board is built with one of
- * two divider pumps on the same I2C bus and the same interrupt line, so both
- * are described here and only the one that is populated is enabled. The fuel
- * gauge, the charger and the Type-C sink controller are on every board and
- * live in sm6225-xiaomi-common.dtsi.
+ * Xiaomi Redmi Note 12 - the charge pumps. The board is built with one of two
+ * divider pumps on the same I2C bus and the same interrupt line, and which one
+ * depends on the build. Both are described here and both are enabled: each
+ * driver reads the chip id before it touches anything else and returns -ENODEV
+ * when the part is not there, so only the populated pump claims the interrupt.
+ * The fuel gauge, the charger and the Type-C sink controller are on every
+ * board and live in sm6225-xiaomi-common.dtsi.
  */
 
 &i2c1 {
 	/*
-	 * The board carries a second charge pump beside the SC8551: a Lionsemi
-	 * LN8000 on the same bus, wired to the same interrupt line, and only
-	 * one of the two is populated depending on the build. This unit has the
-	 * SC8551 and mainline has no driver for the LN8000, so the node is
-	 * described for completeness and left disabled. The limits below are
-	 * the ones the vendor programming sequence leaves in the part.
+	 * Lionsemi LN8000, at 0x51. The limits below are the ones the vendor
+	 * programming sequence leaves in the part.
 	 */
 	ln8000_charger@51 {
 		compatible = "lionsemi,ln8000-master";
@@ -25,6 +23,8 @@
 
 		interrupt-parent = <&tlmm>;
 		interrupts = <84 IRQ_TYPE_EDGE_FALLING>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&chargepump_int_default>;
 
 		ln8000_charger,bat-ovp-threshold = <4550>;
 		ln8000_charger,bat-ovp-alarm-threshold = <4525>;
@@ -38,7 +38,7 @@
 		ln8000_charger,tbus-mon-disable;
 		ln8000_charger,tbat-mon-disable;
 
-		status = "disabled";
+		status = "okay";
 	};
 
 	sc8551-charger@66 {
@@ -47,7 +47,7 @@
 		interrupt-parent = <&tlmm>;
 		interrupts = <84 IRQ_TYPE_EDGE_FALLING>;
 		pinctrl-names = "default";
-		pinctrl-0 = <&sc8551_int_default>;
+		pinctrl-0 = <&chargepump_int_default>;
 		/*
 		 * The thermistor monitors stay enabled.  The vendor tree spells
 		 * these as "= <0>", but drivers/power/supply/sc8551_charger.c
@@ -74,7 +74,11 @@
 };
 
 &tlmm {
-	sc8551_int_default: sc8551-int-default-state {
+	/*
+	 * GPIO84 is the open-drain interrupt of whichever pump is fitted, so
+	 * the state is named after the role rather than after one of the parts.
+	 */
+	chargepump_int_default: chargepump-int-default-state {
 		pins = "gpio84";
 		function = "gpio";
 		drive-strength = <2>;

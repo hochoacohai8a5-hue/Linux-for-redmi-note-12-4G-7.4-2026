@@ -48,8 +48,13 @@
 		interrupts = <84 IRQ_TYPE_EDGE_FALLING>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&sc8551_int_default>;
-		sc,sc8551,bat-therm-disable = <0>;
-		sc,sc8551,bus-therm-disable = <0>;
+		/*
+		 * The thermistor monitors stay enabled.  The vendor tree spells
+		 * these as "= <0>", but drivers/power/supply/sc8551_charger.c
+		 * reads them with of_property_read_bool(): the property merely
+		 * having a value means "disable", so writing <0> there turns
+		 * both monitors off.
+		 */
 		sc,sc8551,bat-ovp-threshold = <4525>;
 		sc,sc8551,bat-ovp-alarm-threshold = <4400>;
 		sc,sc8551,bat-ocp-threshold = <8000>;

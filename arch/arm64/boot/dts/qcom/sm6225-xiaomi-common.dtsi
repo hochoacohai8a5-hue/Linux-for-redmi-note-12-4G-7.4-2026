@@ -86,6 +86,40 @@
 		status = "okay";
 	};
 
+	/*
+	 * The 2:1 charge pump and the buck charger share an i2c bus and are
+	 * described in sm6225-xiaomi-charger.dtsi.  This node is the policy
+	 * that drives them: it keeps VBUS at about twice the battery voltage
+	 * through a PPS contract and hands the constant-voltage tail back to
+	 * the buck.  It reads the chain through the power supply class, so it
+	 * takes no resources of its own.
+	 *
+	 * Enabled so a PPS charger can be tested on hardware; the policy only
+	 * acts while a PPS contract is available and the battery sits inside
+	 * the fast charge window, and it hands the bus back to the buck on
+	 * every failure path.  Set status to "disabled" to take the pump out
+	 * of the picture without touching the driver.
+	 */
+	charge_pump_policy: charge-pump-policy {
+		compatible = "xiaomi,charge-pump";
+
+		/* Vendor device tree values. */
+		xiaomi,fv-max-uv = <4400000>;
+		xiaomi,cp-min-vbat-uv = <3500000>;
+		xiaomi,cp-bus-curr-max-ua = <3000000>;
+		xiaomi,cp-taper-current-ua = <2300000>;
+
+		/*
+		 * Hand the battery back to the buck at 80 %.  The vendor
+		 * firmware keeps its own fast path open to 95 %, but the last
+		 * stretch of the curve only heats the cell without adding much
+		 * charge, so stop earlier and let the buck finish.
+		 */
+		xiaomi,cp-max-capacity = <80>;
+
+		status = "okay";
+	};
+
 	wcd9370: audio-codec {
 		compatible = "qcom,wcd9370-codec";
 
@@ -808,7 +842,21 @@
 		pinctrl-names = "default";
 		pinctrl-0 = <&bq2589x_int_default>;
 
-		ti,charge-current = <2000000>;         /* 2 A */
+		/*
+		 * 2.816 A is the ceiling, not the setting: the driver clamps
+		 * every write to this value, and power_supply exposes it as
+		 * constant_charge_current, so the limit can be lowered and
+		 * raised again from userspace without a rebuild.  The stock
+		 * battery profile allows 5.95 A in its normal temperature
+		 * window, and repeated measurements put the cell at about
+		 * 4.2 V, so 11.8 W here is well inside what the pack takes.
+		 *
+		 * The number is 44 steps of the chip's 64 mA output current
+		 * table.  At this level the fuel gauge, which reads about five
+		 * per cent high, shows just under 3 A, and the cell stays
+		 * around 45 C instead of the 46 C it reaches at 2.944 A.
+		 */
+		ti,charge-current = <2816000>;         /* 2.816 A */
 		ti,battery-regulation-voltage = <4450000>; /* 4.45 V */
 		ti,termination-current = <256000>;     /* 256 mA */
 		ti,precharge-current = <128000>;       /* 128 mA */

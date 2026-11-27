@@ -1220,6 +1220,20 @@ config CHARGER_LN8000
 	  given board; both drivers read the chip id at probe time and
 	  step aside when it does not match.
 
+config CHARGER_XIAOMI_CP
+	tristate "Xiaomi charge-pump charging policy"
+	depends on I2C
+	help
+	  Say Y here to run the 2:1 charge pump the way the vendor firmware
+	  does.  The pump is a fixed divider, so the policy keeps VBUS at
+	  about twice the battery voltage through a USB Power Delivery PPS
+	  contract, and hands the last stretch of the constant-voltage stage
+	  back to the buck charger.
+
+	  This is a policy layer: the pump and buck drivers must be enabled
+	  as well, and the device tree has to describe the charging chain
+	  with a "xiaomi,charge-pump" node.
+
 source "drivers/power/supply/battery_secret/Kconfig"
 
 config MACSMC_POWER

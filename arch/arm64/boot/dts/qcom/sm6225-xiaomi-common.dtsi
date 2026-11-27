@@ -874,15 +874,38 @@
 			source-pdos = <PDO_FIXED(5000, 900,
 				PDO_FIXED_USB_COMM | PDO_FIXED_DUAL_ROLE)>;
 			/*
-			 * 9 V max: the SC8551 divider path faults above 12 V
-			 * (bus-ovp threshold), so 12 V/20 V must not be
-			 * offered even though the adapter can do more.
-			 * 9 V/3 A = 27 W is the fastest standard-PD mode.
+			 * 9 V max for the fixed PDOs: the SC8551 divider path
+			 * faults above 12 V (bus-ovp threshold), so 12 V and
+			 * 20 V must not be offered even though the adapter can
+			 * do more.  9 V/3 A = 27 W is the fastest standard-PD
+			 * mode.
+			 *
+			 * PPS is what makes the charge pump usable at all.
+			 * The pump is a fixed 2:1 divider, so the battery
+			 * only sees what the source puts on VBUS divided by
+			 * two; the policy driver therefore asks for roughly
+			 * twice the battery voltage, which a fixed PDO cannot
+			 * express.
+			 *
+			 * The APDO stops at 9 V for the same reason the fixed
+			 * PDOs do: that is 4.5 V on the battery side, the most
+			 * the cell may ever be allowed to see, and the pump path
+			 * faults above 12 V on VBUS.  Anything higher would only
+			 * be reachable through a bug.
 			 */
 			sink-pdos = <PDO_FIXED(5000, 3000,
 					PDO_FIXED_USB_COMM | PDO_FIXED_DUAL_ROLE)
-				     PDO_FIXED(9000, 3000, 0)>;
-			op-sink-microwatt = <27000000>; /* 27 W */
+				     PDO_FIXED(9000, 3000, 0)
+				     PDO_PPS_APDO(3300, 9000, 3000)>;
+			/*
+			 * Deliberately low.  The kernel refuses a PPS request
+			 * whose instantaneous power (current limit times the
+			 * requested voltage) is below this, and the policy asks
+			 * for about 7.4 V at the bottom of its window, which is
+			 * 22 W at 3 A against a 4.40 V battery.  A 27 W floor
+			 * would reject every one of those requests.
+			 */
+			op-sink-microwatt = <15000000>; /* 15 W */
 
 			ports {
 				#address-cells = <1>;

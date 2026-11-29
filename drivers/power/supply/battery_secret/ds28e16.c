@@ -34,6 +34,7 @@
 #include "onewire_gpio.h"
 
 #define ds_err(fmt, ...) pr_err(fmt, ##__VA_ARGS__)
+#define ds_dbg(fmt, ...) pr_debug(fmt, ##__VA_ARGS__)
 
 struct ds28e16_data {
 	struct platform_device *pdev;
@@ -261,7 +262,7 @@ static int DS28E16_standard_cmd_flow(unsigned char *write_buf, int delay_ms,
 	if (CRC16 != 0xB001) {
 		ow_reset();
 		mutex_unlock(&ds_cmd_lock);
-		ds_err("DS28E16_standard_cmd_flow: crc error!\n");
+		ds_dbg("DS28E16_standard_cmd_flow: crc error!\n");
 		return DS_FALSE;
 	}
 
@@ -277,7 +278,7 @@ static int DS28E16_standard_cmd_flow(unsigned char *write_buf, int delay_ms,
 	if (expected_read_len != *read_len) {
 		ow_reset();
 		mutex_unlock(&ds_cmd_lock);
-		ds_err("DS28E16_standard_cmd_flow: len error!\n");
+		ds_dbg("DS28E16_standard_cmd_flow: len error!\n");
 		return DS_FALSE;
 	}
 
@@ -293,7 +294,7 @@ static int DS28E16_standard_cmd_flow(unsigned char *write_buf, int delay_ms,
 	if (CRC16 != 0xB001) {
 		ow_reset();
 		mutex_unlock(&ds_cmd_lock);
-		ds_err("DS28E16_standard_cmd_flow: crc2 error!\n");
+		ds_dbg("DS28E16_standard_cmd_flow: crc2 error!\n");
 		return DS_FALSE;
 	}
 
@@ -636,7 +637,7 @@ static int AuthenticateDS28E16(int anon, int bdconst, int S_Secret_PageNum,
 	flag = DS28E16_cmd_computeS_Secret_retry(
 		anon, bdconst, S_Secret_PageNum, Secret_Seeds);
 	if (flag == DS_FALSE) {
-		ds_err("DS28E16_cmd_computeS_Secret error");
+		ds_dbg("DS28E16_cmd_computeS_Secret error\n");
 		ow_reset();
 		return ERROR_S_SECRET;
 	}
@@ -645,7 +646,7 @@ static int AuthenticateDS28E16(int anon, int bdconst, int S_Secret_PageNum,
 	flag = DS28E16_cmd_computeReadPageAuthentication_retry(
 		anon, PageNum, Challenge, MAC_Read_Value);
 	if (flag == DS_FALSE) {
-		ds_err("DS28E16_cmd_computeReadPageAuthentication error");
+		ds_dbg("DS28E16_cmd_computeReadPageAuthentication error\n");
 		ow_reset();
 		return ERROR_COMPUTE_MAC;
 	}
@@ -653,7 +654,7 @@ static int AuthenticateDS28E16(int anon, int bdconst, int S_Secret_PageNum,
 	/* read back the page that the MAC covers */
 	flag = ds28el16_get_page_data_retry(PageNum, PageData);
 	if (flag != DS_TRUE) {
-		ds_err("DS28E16_cmd_readMemory error");
+		ds_dbg("DS28E16_cmd_readMemory error\n");
 		ow_reset();
 		return ERROR_R_PAGEDATA;
 	}

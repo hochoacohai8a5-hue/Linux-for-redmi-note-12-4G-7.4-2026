@@ -87,6 +87,18 @@
 	};
 
 	/*
+	 * SIM tray detect line.  The modem announces card insertions over UIM
+	 * slot status indications, but only while it is running; this GPIO is
+	 * the one source that still says something when the modem is wedged,
+	 * which is exactly when a re-arm is needed.  The vendor device tree
+	 * puts it on GPIO 79 for both boards.
+	 */
+	simtray: simtray {
+		compatible = "xiaomi,simtray-status";
+		status-gpio = <&tlmm 79 GPIO_ACTIVE_HIGH>;
+	};
+
+	/*
 	 * The 2:1 charge pump and the buck charger share an i2c bus and are
 	 * described in sm6225-xiaomi-charger.dtsi.  This node is the policy
 	 * that drives them: it keeps VBUS at about twice the battery voltage

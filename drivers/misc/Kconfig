@@ -601,4 +601,14 @@ source "drivers/misc/keba/Kconfig"
 source "drivers/misc/amd-sbi/Kconfig"
 source "drivers/misc/rp1/Kconfig"
 source "drivers/misc/issei/Kconfig"
+
+config XIAOMI_SIMTRAY
+	tristate "Xiaomi SIM tray status"
+	depends on GPIOLIB
+	help
+	  Report the state of the SIM tray detect line through sysfs.  The
+	  modem already announces card insertions, but only once it is up;
+	  this covers the case where a card is inserted while the modem is
+	  not running.  Say Y if the device tree describes a
+	  "xiaomi,simtray-status" node.
 endmenu

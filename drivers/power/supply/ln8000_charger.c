@@ -365,11 +365,15 @@ static int ln8000_set_wdt(struct ln8000_info *info, unsigned int cfg)
 /* unplug / reverse-current detection */
 static int ln8000_enable_rcp(struct ln8000_info *info, bool enable)
 {
-	info->rcp_en = enable;
+	int ret;
 
-	return ln8000_update_reg(info, LN8000_REG_SYS_CTRL,
+	ret = ln8000_update_reg(info, LN8000_REG_SYS_CTRL,
 				BIT(LN8000_BIT_REV_IIN_DET),
 				enable << LN8000_BIT_REV_IIN_DET);
+	if (!ret)
+		info->rcp_en = enable;
+
+	return ret;
 }
 
 /* auto-recovery */
@@ -592,12 +596,12 @@ static void ln8000_update_opmode(struct ln8000_info *info)
 	unsigned int op_mode;
 	u8 val;
 
-	/* chack mode status */
-	ln8000_read_reg(info, LN8000_REG_SYS_STS, &val);
-	if (val == 0x0) {
-		/* wait for translate state. */
+	if (ln8000_read_reg(info, LN8000_REG_SYS_STS, &val) < 0)
+		return;
+	if (!val) {
 		msleep(5);
-		ln8000_read_reg(info, LN8000_REG_SYS_STS, &val);
+		if (ln8000_read_reg(info, LN8000_REG_SYS_STS, &val) < 0)
+			return;
 	}
 
 	if (val & LN8000_MASK_SHUTDOWN_STS) {
@@ -813,14 +817,23 @@ static int ln8000_check_regmap_data(struct ln8000_info *info)
 	u8 v_float_ctrl;
 	u8 charge_ctrl;
 	u8 bus_ovp;
-	//int bus_ocp;
+	int ret;
 
-	ln8000_read_reg(info, LN8000_REG_REGULATION_CTRL, &regulation_ctrl);
-	ln8000_read_reg(info, LN8000_REG_ADC_CTRL, &adc_ctrl);
-	ln8000_read_reg(info, LN8000_REG_V_FLOAT_CTRL, &v_float_ctrl);
-	ln8000_read_reg(info, LN8000_REG_CHARGE_CTRL, &charge_ctrl);
-	ln8000_read_reg(info, LN8000_REG_GLITCH_CTRL, &bus_ovp);
-	//bus_ocp = ln8000_get_iin_limit(info);
+	ret = ln8000_read_reg(info, LN8000_REG_REGULATION_CTRL, &regulation_ctrl);
+	if (ret < 0)
+		return ret;
+	ret = ln8000_read_reg(info, LN8000_REG_ADC_CTRL, &adc_ctrl);
+	if (ret < 0)
+		return ret;
+	ret = ln8000_read_reg(info, LN8000_REG_V_FLOAT_CTRL, &v_float_ctrl);
+	if (ret < 0)
+		return ret;
+	ret = ln8000_read_reg(info, LN8000_REG_CHARGE_CTRL, &charge_ctrl);
+	if (ret < 0)
+		return ret;
+	ret = ln8000_read_reg(info, LN8000_REG_GLITCH_CTRL, &bus_ovp);
+	if (ret < 0)
+		return ret;
 
 	bus_ovp = bus_ovp & 0x0C;
 
@@ -847,34 +860,53 @@ static int ln8000_enter_SW(struct ln8000_info *info, int op_mode)
 {
 	int ret;
 
-	/* valid check the regmap data for recovery EOS attack */
-	ln8000_check_regmap_data(info);
+	ret = ln8000_check_regmap_data(info);
+	if (ret < 0)
+		return ret;
+
 #if defined(LN8000_RCP_PATCH)
-	/* when the start-up to charging, we need to disabled RCP&OCP */
-	/* those are will be enable after stable power line */
-	ln8000_enable_rcp(info, 0);
-	ln8000_enable_ocp(info, 0);
-	schedule_delayed_work(&info->rcp_work, msecs_to_jiffies(1000));
+	ret = ln8000_enable_rcp(info, false);
+	if (ret < 0)
+		goto restore;
+
+	ret = ln8000_enable_ocp(info, false);
+	if (ret < 0)
+		goto restore;
 #endif
 	ret = ln8000_change_opmode(info, op_mode);
-	if (ret < 0) {
-		return ret;
-	}
+	if (ret < 0)
+		goto restore;
+
+#if defined(LN8000_RCP_PATCH)
+	schedule_delayed_work(&info->rcp_work, msecs_to_jiffies(1000));
+#endif
 	msleep(10);
 	ln8000_update_opmode(info);
 
 	ln8000_print_regmap(info);
 
 	return 0;
+
+restore:
+#if defined(LN8000_RCP_PATCH)
+	ln8000_enable_rcp(info, true);
+	ln8000_enable_ocp(info, true);
+#endif
+	return ret;
 }
 
 static int ln8000_enter_STANDBY(struct ln8000_info *info)
 {
+	int ret;
+
 #if defined(LN8000_RCP_PATCH)
-	ln8000_enable_rcp(info, 1);
-	ln8000_enable_ocp(info, 1);
+	ln8000_enable_rcp(info, true);
+	ln8000_enable_ocp(info, true);
 #endif
-	ln8000_change_opmode(info, LN8000_OPMODE_STANDBY);
+	ret = ln8000_change_opmode(info, LN8000_OPMODE_STANDBY);
+	if (ret < 0)
+		return ret;
+
 	msleep(10);
 	ln8000_print_regmap(info);
 
@@ -950,16 +982,18 @@ static int psy_chg_set_charging_enable(struct ln8000_info *info, int val)
 {
 	int ret;
 
-	/* skip duplicate command of charging enable */
-	if (val == info->chg_en) {
+	if (val == info->chg_en)
 		return 0;
-	}
-	info->chg_en = val;
 
 	if (val) {
+		info->chg_en = true;
 		ret = ln8000_enter_SW(info, LN8000_OPMODE_SWITCHING);
+		if (ret < 0)
+			info->chg_en = false;
 	} else {
 		ret = ln8000_enter_STANDBY(info);
+		if (!ret)
+			info->chg_en = false;
 	}
 
 	return ret;
@@ -1335,46 +1369,44 @@ static void get_vcell_work(struct work_struct *work)
 static void rcp_control_work(struct work_struct *work)
 {
 	struct ln8000_info *info = container_of(work, struct ln8000_info, rcp_work.work);
-	unsigned int v_offset;
+	int vbus, iin, vbat;
 	u8 sys_st;
 
-	ln8000_read_reg(info, LN8000_REG_SYS_STS, &sys_st);
-	if ((sys_st & 0x3) > 0 || info->rcp_en) {
-		/* if already has been cut-off the charge, we don't need this work */
+	if (info->rcp_en)
+		return;
+
+	if (ln8000_read_reg(info, LN8000_REG_SYS_STS, &sys_st) < 0)
+		goto standby;
+
+	if (sys_st & 0x3)
+		goto standby;
+
+	if (ln8000_get_adc_data(info, LN8000_ADC_CH_VIN, &vbus) < 0 ||
+	    ln8000_get_adc_data(info, LN8000_ADC_CH_IIN, &iin) < 0 ||
+	    ln8000_get_adc_data(info, LN8000_ADC_CH_VBAT, &vbat) < 0)
+		goto standby;
+
+	/* Restore both protections once the input current has risen. */
+	if (iin > 400000) {
+		if (ln8000_enable_ocp(info, true) < 0 ||
+		    ln8000_enable_rcp(info, true) < 0)
+			goto standby;
 		return;
 	}
 
-	ln8000_get_adc_data(info, LN8000_ADC_CH_VIN, &info->vbus_uV);
-	ln8000_get_adc_data(info, LN8000_ADC_CH_IIN, &info->iin_uA);
-	ln8000_get_adc_data(info, LN8000_ADC_CH_VBAT, &info->vbat_uV);
-	if (info->vbus_uV < (info->vbat_uV * 2)) {
-		v_offset = 0;
-	} else {
-		v_offset = info->vbus_uV - (info->vbat_uV * 2);
-	}
-	ln_info("vbus:%d iin:%d, vbat:%d, v_offset=%d, sys_st=0x%x\n", info->vbus_uV/1000,
-		info->iin_uA/1000, info->vbat_uV/1000, v_offset/1000, sys_st);
-
-	/* When the input current rises above 400mA, we can activate RCP. */
-	if (info->iin_uA > 400000) {
-		ln8000_enable_rcp(info, 1);
-		ln8000_enable_ocp(info, 1);
-		ln_info("enabled rcp\n");
-		return;
-	}
-
-	/* If an unplug event occurred, we need to switching to standby mode. */
-	/* unplug event cond. : IBUS lower then 70mA and v_offset(100mV) */
-	if (info->iin_uA < 70000 && v_offset < 100000) {
-		ln8000_change_opmode(info, LN8000_OPMODE_STANDBY);
-		ln8000_enable_rcp(info, 1);
-		ln8000_enable_ocp(info, 1);
-		info->chg_en = 0;
-		ln_info("forced change standby_mode for prevent reverse current\n");
-		return;
-	}
+	/* Low current and insufficient headroom indicate an unplug. */
+	if (iin < 70000 && vbus < 2 * vbat + 100000)
+		goto standby;
 
 	schedule_delayed_work(&info->rcp_work, msecs_to_jiffies(1000));
+	return;
+
+standby:
+	/* Never continue unprotected on an invalid or incomplete sample. */
+	if (!ln8000_change_opmode(info, LN8000_OPMODE_STANDBY))
+		info->chg_en = false;
+	ln8000_enable_rcp(info, true);
+	ln8000_enable_ocp(info, true);
 }
 #endif
 

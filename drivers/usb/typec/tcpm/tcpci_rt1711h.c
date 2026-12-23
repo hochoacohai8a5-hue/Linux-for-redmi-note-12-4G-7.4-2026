@@ -255,6 +255,8 @@ static int rt1711h_start_drp_toggling(struct tcpci *tcpci,
 
 static irqreturn_t rt1711h_irq(int irq, void *dev_id)
 {
+	bool cc_handled = false;
+	irqreturn_t result;
 	int ret;
 	u16 alert;
 	u8 status;
@@ -272,14 +274,18 @@ static irqreturn_t rt1711h_irq(int irq, void *dev_id)
 		if (ret < 0)
 			goto out;
 		/* Clear cc change event triggered by starting toggling */
-		if (status & TCPC_CC_STATUS_TOGGLING)
-			rt1711h_write8(chip, TCPC_ALERT, TCPC_ALERT_CC_STATUS);
-		else
+		if (status & TCPC_CC_STATUS_TOGGLING) {
+			ret = rt1711h_write8(chip, TCPC_ALERT, TCPC_ALERT_CC_STATUS);
+			cc_handled = !ret;
+		} else {
 			rt1711h_init_cc_params(chip, status);
+		}
 	}
 
 out:
-	return tcpci_irq(chip->tcpci);
+	/* The core no longer sees a CC change we acknowledged above. */
+	result = tcpci_irq(chip->tcpci);
+	return cc_handled ? IRQ_HANDLED : result;
 }
 
 static int rt1711h_sw_reset(struct rt1711h_chip *chip)

@@ -103,10 +103,10 @@ static int ln8000_read_reg(struct ln8000_info *info, u8 addr, u8 *data)
 
 	for (i = 0; i < I2C_RETRY_CNT; ++i) {
 		ret = i2c_smbus_read_byte_data(info->client, addr);
-		if (IS_ERR_VALUE((unsigned long)ret)) {
-			ln_info("failed-read, reg(0x%02X), ret(%d)\n", addr, ret);
-		} else {
-			*data = (u8)ret;
+		/* INT1 is read-to-clear. Only retry failed transfers. */
+		if (ret >= 0) {
+			*data = ret;
+			return ret;
 		}
 	}
 	return ret;
@@ -118,11 +118,10 @@ static int ln8000_bulk_read_reg(struct ln8000_info *info, u8 addr, void *data, i
 
 	for (i = 0; i < I2C_RETRY_CNT; ++i) {
 		ret = i2c_smbus_read_i2c_block_data(info->client, addr, count, data);
-		if (IS_ERR_VALUE((unsigned long)ret)) {
-			ln_info("failed-bulk-read, reg(0x%02X, %d bytes), ret(%d)\n", addr, count, ret);
-		} else {
-			break;
-		}
+		if (ret == count)
+			return ret;
+		if (ret >= 0)
+			ret = -EIO;
 	}
 	return ret;
 }
@@ -147,6 +146,7 @@ static int ln8000_update_reg(struct ln8000_info *info, u8 addr, u8 mask, u8 data
 	int i, ret;
 	u8 old_val, new_val;
 
+	guard(mutex)(&info->i2c_lock);
 	for (i = 0; i < I2C_RETRY_CNT; ++i) {
 		ret = i2c_smbus_read_byte_data(info->client, addr);
 		if (ret < 0) {
@@ -744,9 +744,11 @@ static int ln8000_init_device(struct ln8000_info *info)
  */
 static int ln8000_get_adc_data(struct ln8000_info *info, unsigned int ch, int *result)
 {
-	int ret;
+	int ret, resume;
 	u8 sts[2];
 
+	/* Keep the ADC snapshot stable until the complete sample is read. */
+	guard(mutex)(&info->irq_lock);
 	/* pause adc update */
 	ret  = ln8000_update_reg(info, LN8000_REG_TIMER_CTRL, 0x1 << 1, 0x1 << 1);
 	if (ret < 0) {
@@ -786,12 +788,13 @@ static int ln8000_get_adc_data(struct ln8000_info *info, unsigned int ch, int *r
 	}
 
 	/* resume adc update */
-	ln8000_update_reg(info, LN8000_REG_TIMER_CTRL, 0x1 << 1, 0x0 << 1);
+	resume = ln8000_update_reg(info, LN8000_REG_TIMER_CTRL, BIT(1), 0);
+	if (ret < 0)
+		return ret;
+	if (resume < 0)
+		return resume;
 
-	if (IS_ERR_VALUE((unsigned long)ret) == false) {
-		ln8000_convert_adc_code(info, ch, sts, result);
-	}
-
+	ln8000_convert_adc_code(info, ch, sts, result);
 	return ret;
 }
 
@@ -1115,18 +1118,20 @@ static int ln8000_create_debugfs_entries(struct ln8000_info *info)
  */
 static int ln8000_read_int_value(struct ln8000_info *info, u8 *reg_val)
 {
-	int ret;
+	int ret, resume;
 
-	/* pause INT updates */
-	ln8000_update_reg(info, LN8000_REG_TIMER_CTRL, 0x1, 0x1);
-	mdelay(1);
+	guard(mutex)(&info->irq_lock);
+	ret = ln8000_update_reg(info, LN8000_REG_TIMER_CTRL, 0x1, 0x1);
+	if (ret < 0)
+		return ret;
 
+	usleep_range(1000, 1500);
 	ret = ln8000_read_reg(info, LN8000_REG_INT1, reg_val);
+	resume = ln8000_update_reg(info, LN8000_REG_TIMER_CTRL, 0x1, 0x0);
+	if (ret < 0)
+		return ret;
 
-	/* resume INT updates */
-	ln8000_update_reg(info, LN8000_REG_TIMER_CTRL, 0x1, 0x0);
-
-	return ret;
+	return resume < 0 ? resume : ret;
 }
 
 #if defined(LN8000_VAC_OV_PATCH)
@@ -1210,18 +1215,20 @@ static irqreturn_t ln8000_interrupt_handler(int irq, void *data)
 	u8 masked_int;
 	int ret;
 
-	ln_info("ln8000_interrupt_handler enter!\n");
 	ret = ln8000_read_int_value(info, &int_reg);
-	if (IS_ERR_VALUE((unsigned long)ret)) {
-		ln_err("fail to read INT reg (ret=%d)\n", ret);
+	if (ret < 0) {
+		dev_err_ratelimited(info->dev, "INT1 read failed: %d\n", ret);
 		return IRQ_NONE;
 	}
-	ln8000_read_reg(info, LN8000_REG_INT1_MSK, &int_msk);
+
+	ret = ln8000_read_reg(info, LN8000_REG_INT1_MSK, &int_msk);
+	if (ret < 0 || ln8000_check_status(info) < 0) {
+		/* INT1 was consumed. Do not decode stale status. */
+		power_supply_changed(info->psy_chg);
+		return IRQ_HANDLED;
+	}
 	masked_int = int_reg & ~int_msk;
 
-	ln_info("int_reg=0x%x, int_msk=0x%x, masked_int=0x%x\n", int_reg, int_msk, masked_int);
-
-	ln8000_print_regmap(info);
 	LN8000_BIT_CHECK(masked_int, 7, "(INT) FAULT_INT");
 	LN8000_BIT_CHECK(masked_int, 6, "(INT) NTC_PROT_INT");
 	LN8000_BIT_CHECK(masked_int, 5, "(INT) CHARGE_PHASE_INT");
@@ -1230,7 +1237,6 @@ static irqreturn_t ln8000_interrupt_handler(int irq, void *data)
 	LN8000_BIT_CHECK(masked_int, 2, "(INT) TEMP_INT");
 	LN8000_BIT_CHECK(masked_int, 1, "(INT) ADC_DONE_INT");
 	LN8000_BIT_CHECK(masked_int, 0, "(INT) TIMER_INT");
-	ln8000_check_status(info);
 
 	if (masked_int & LN8000_MASK_FAULT_INT) { /* FAULT_INT */
 		if (info->volt_qual) {
@@ -1283,7 +1289,6 @@ static irqreturn_t ln8000_interrupt_handler(int irq, void *data)
 	}
 #endif
 	power_supply_changed(info->psy_chg);
-	ln_info("power_supply_changed ln8000\n");
 	return IRQ_HANDLED;
 }
 
@@ -1309,13 +1314,15 @@ static int ln8000_irq_init(struct ln8000_info *info)
 		mask |= LN8000_MASK_TEMP_INT;
 	if (info->pdata->tbat_mon_disable && info->pdata->tbus_mon_disable)
 		mask |= LN8000_MASK_NTC_PROT_INT;
-	ln8000_write_reg(info, LN8000_REG_INT1_MSK, mask);
-	/* read clear int_reg */
+	ret = ln8000_write_reg(info, LN8000_REG_INT1_MSK, mask);
+	if (ret < 0)
+		return ret;
+
+	/* Clear pending interrupts before enabling the line. */
 	ret = ln8000_read_int_value(info, &int_reg);
-	if (IS_ERR_VALUE((unsigned long)ret)) {
-		ln_err("fail to read INT reg (ret=%d)\n", ret);
-		return IRQ_NONE;
-	}
+	if (ret < 0)
+		return ret;
+
 	ln_info("int1_msk=0x%x\n", mask);
 
 	return 0;

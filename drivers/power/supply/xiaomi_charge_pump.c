@@ -474,14 +474,20 @@ static int cp_update_status(struct cp_dev *cp)
 		 * exposed, so the loops have to run without them and the
 		 * protection is the voltage ceiling and the buck.
 		 */
-		if (!cp_psy_get(cp->pump_psy, POWER_SUPPLY_PROP_VOLTAGE_NOW,
-				&val))
-			st->vbus_mv = val;
-		if (!cp_psy_get(cp->pump_psy, POWER_SUPPLY_PROP_CURRENT_NOW,
-				&val))
-			st->ibus_ma = val;
-		if (!cp_psy_get(cp->pump_psy, POWER_SUPPLY_PROP_TEMP, &val))
-			st->die_temp = val;
+		ret = cp_psy_get(cp->pump_psy, POWER_SUPPLY_PROP_VOLTAGE_NOW, &val);
+		if (ret)
+			return ret;
+		st->vbus_mv = val / 1000;
+
+		ret = cp_psy_get(cp->pump_psy, POWER_SUPPLY_PROP_CURRENT_NOW, &val);
+		if (ret)
+			return ret;
+		st->ibus_ma = val / 1000;
+
+		ret = cp_psy_get(cp->pump_psy, POWER_SUPPLY_PROP_TEMP, &val);
+		if (ret)
+			return ret;
+		st->die_temp = val;
 		if (!cp_psy_get(cp->pump_psy, POWER_SUPPLY_PROP_ONLINE, &val))
 			st->pump_on = val;
 	}
@@ -1134,7 +1140,7 @@ static void cp_work_fn(struct work_struct *work)
 	 */
 	if (cp_update_status(cp)) {
 		dev_warn_ratelimited(cp->dev,
-				     "cannot read the battery, leaving the buck in charge\n");
+				     "cannot read charging telemetry, leaving the buck in charge\n");
 		if (cp->state != CP_STATE_IDLE) {
 			cp->recovering = false;
 			cp_set_state(cp, CP_STATE_EXIT);

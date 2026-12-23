@@ -197,17 +197,16 @@ static int ln8000_set_vac_ovp(struct ln8000_info *info, unsigned int ovp_th)
 /* battery float voltage */
 static int ln8000_set_vbat_float(struct ln8000_info *info, unsigned int cfg)
 {
+	unsigned int adj_cfg;
 	u8 val;
-	unsigned int adj_cfg = cfg - 30000;     /* adjust v_float bg offset (-30mV) */
 
-	ln_info("ori_cfg=%d, adj_cfg=%d\n", cfg, adj_cfg);
+	/* Validate before applying the 30 mV bandgap correction. */
+	if (cfg < LN8000_VBAT_FLOAT_MIN + 30000 ||
+	    cfg > LN8000_VBAT_FLOAT_MAX + 30000)
+		return -EINVAL;
 
-	if (adj_cfg < LN8000_VBAT_FLOAT_MIN)
-		val = 0x00;
-	else if (adj_cfg > LN8000_VBAT_FLOAT_MAX)
-		val = 0xFF;
-	else
-		val = (adj_cfg - LN8000_VBAT_FLOAT_MIN) / LN8000_VBAT_FLOAT_LSB;
+	adj_cfg = cfg - 30000;
+	val = (adj_cfg - LN8000_VBAT_FLOAT_MIN) / LN8000_VBAT_FLOAT_LSB;
 
 	return ln8000_write_reg(info, LN8000_REG_V_FLOAT_CTRL, val);
 }
@@ -400,8 +399,6 @@ static int ln8000_set_ovpfet_high_imp(struct ln8000_info *info, bool enable)
 	return ret;
 }
 
-/* grab programmed battery float voltage (uV) */
-/*
 static int ln8000_get_vbat_float(struct ln8000_info *info)
 {
 	int ret;
@@ -411,9 +408,8 @@ static int ln8000_get_vbat_float(struct ln8000_info *info)
 	if (ret < 0)
 		return ret;
 
-	return ((val & 0xFF) * LN8000_VBAT_FLOAT_LSB  + LN8000_VBAT_FLOAT_MIN);//uV
+	return val * LN8000_VBAT_FLOAT_LSB + LN8000_VBAT_FLOAT_MIN;
 }
-*/
 
 /* grab programmed input current limit (uA) */
 static int ln8000_get_iin_limit(struct ln8000_info *info)
@@ -902,6 +898,7 @@ static int ln8000_charger_get_property(struct power_supply *psy,
 						union power_supply_propval *val)
 {
 	struct ln8000_info *info = power_supply_get_drvdata(psy);
+	int ret;
 
 	switch (prop) {
 	case POWER_SUPPLY_PROP_ONLINE:
@@ -914,24 +911,26 @@ static int ln8000_charger_get_property(struct power_supply *psy,
 		val->intval = info->usb_present;
 		break;
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE:
-		//val->intval = ln8000_get_vbat_float(info);
-		val->intval = info->vbat_uV/1000;
+		ret = ln8000_get_vbat_float(info);
+		if (ret < 0)
+			return ret;
+		val->intval = ret;
 		break;
 	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
-		val->intval = ln8000_get_iin_limit(info);
+		ret = ln8000_get_iin_limit(info);
+		if (ret < 0)
+			return ret;
+		val->intval = ret;
 		break;
 	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
-		ln8000_get_adc_data(info, LN8000_ADC_CH_VIN, &info->vbus_uV);
-		val->intval = info->vbus_uV/1000;
-		break;
+		ret = ln8000_get_adc_data(info, LN8000_ADC_CH_VIN, &val->intval);
+		return ret < 0 ? ret : 0;
 	case POWER_SUPPLY_PROP_CURRENT_NOW:
-		ln8000_get_adc_data(info, LN8000_ADC_CH_IIN, &info->iin_uA);
-		val->intval = info->iin_uA/1000;
-		break;
+		ret = ln8000_get_adc_data(info, LN8000_ADC_CH_IIN, &val->intval);
+		return ret < 0 ? ret : 0;
 	case POWER_SUPPLY_PROP_TEMP:
-		ln8000_get_adc_data(info, LN8000_ADC_CH_DIETEMP, &info->tdie_dC);
-		val->intval = info->tdie_dC;
-		break;
+		ret = ln8000_get_adc_data(info, LN8000_ADC_CH_DIETEMP, &val->intval);
+		return ret < 0 ? ret : 0;
 	case POWER_SUPPLY_PROP_MODEL_NAME:
 		val->strval = ln8000_dev_name[info->dev_role];
 		break;

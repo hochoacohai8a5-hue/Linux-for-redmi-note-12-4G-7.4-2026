@@ -566,6 +566,7 @@ static int ln8000_check_status(struct ln8000_info *info)
 	return 0;
 }
 
+#ifdef CONFIG_PM
 static void ln8000_irq_sleep(struct ln8000_info *info, int suspend)
 {
 	if (info->client->irq <= 0)
@@ -579,18 +580,15 @@ static void ln8000_irq_sleep(struct ln8000_info *info, int suspend)
 		enable_irq(info->client->irq);
 	}
 }
+#endif
 
 static void ln8000_soft_reset(struct ln8000_info *info)
 {
 	ln8000_write_reg(info, LN8000_REG_LION_CTRL, 0xC6);
 
-	ln8000_irq_sleep(info, 1);
-
 	ln_info("Trigger soft-reset\n");
 	ln8000_update_reg(info, LN8000_REG_BC_OP_2, 0x1 << 0, 0x1 << 0);
 	msleep(5 * 2);  /* ln8000 min wait time 5ms (after POR) */
-
-	ln8000_irq_sleep(info, 0);
 }
 
 static void ln8000_update_opmode(struct ln8000_info *info)
@@ -1299,12 +1297,10 @@ static int ln8000_irq_init(struct ln8000_info *info)
 	u8 mask, int_reg;
 
 	if (info->pdata->irq_gpio) {
-		info->client->irq = gpiod_to_irq(pdata->irq_gpio);
-		if (info->client->irq < 0) {
-			ln_err("fail to get irq from gpio(irq_gpio=%p)\n", pdata->irq_gpio)
-			info->client->irq = 0;
-			return -EINVAL;
-		}
+		ret = gpiod_to_irq(pdata->irq_gpio);
+		if (ret < 0)
+			return ret;
+		info->client->irq = ret;
 		ln_info("mapped GPIO to irq (%d)\n", info->client->irq);
 	}
 
@@ -1464,13 +1460,9 @@ static int ln8000_parse_dt(struct ln8000_info *info)
 	ln_info("info->client->irq=%d\n", info->client->irq);
 
 	if (!info->client->irq) {
-		pdata->irq_gpio = gpiod_get(dev, "irqb", GPIOD_IN);
-		if (LN8000_USE_GPIO(pdata)) {
-			ln_info("[gpio] found valid GPIO/IRQ descriptor\n");
-		} else {
-			ln_info("[gpio] unspecified or invalid GPIO descriptor\n");
-			pdata->irq_gpio = 0;
-		}
+		pdata->irq_gpio = devm_gpiod_get_optional(dev, "irqb", GPIOD_IN);
+		if (IS_ERR(pdata->irq_gpio))
+			return PTR_ERR(pdata->irq_gpio);
 	}
 
 	/* device configuration */
@@ -1583,6 +1575,19 @@ static int try_to_find_i2c_address(struct i2c_client *client)
 }
 #endif
 
+static void ln8000_stop_work(struct ln8000_info *info)
+{
+	/* Workers requeue themselves. Block new submissions before teardown. */
+#if defined(LN8000_VAC_OV_PATCH)
+	disable_delayed_work_sync(&info->vac_ov_work);
+#endif
+#if defined(LN8000_RCP_PATCH)
+	disable_delayed_work_sync(&info->rcp_work);
+#endif
+	disable_delayed_work_sync(&info->ovp_detect_work);
+	disable_delayed_work_sync(&info->vcell_work);
+}
+
 static int ln8000_probe(struct i2c_client *client)
 {
 	struct ln8000_info *info;
@@ -1636,63 +1641,54 @@ static int ln8000_probe(struct i2c_client *client)
 	ln8000_soft_reset(info);
 	ln8000_init_device(info);
 
-	ret = ln8000_psy_register(info);
-	if (ret) {
-		goto err_cleanup;
-	}
+#if defined(LN8000_VAC_OV_PATCH)
+	INIT_DELAYED_WORK(&info->vac_ov_work, vac_ov_control_work);
+#endif
+#if defined(LN8000_RCP_PATCH)
+	INIT_DELAYED_WORK(&info->rcp_work, rcp_control_work);
+#endif
+	INIT_DELAYED_WORK(&info->ovp_detect_work, ovp_detect_work);
+	INIT_DELAYED_WORK(&info->vcell_work, get_vcell_work);
 
 	ret = ln8000_irq_init(info);
-	if (ret < 0) {
-		goto err_psy;
-	}
+	if (ret < 0)
+		goto err_cleanup;
+
+	ret = ln8000_psy_register(info);
+	if (ret)
+		goto err_cleanup;
 
 	if (client->irq) {
 		ret = devm_request_threaded_irq(&client->dev, client->irq,
 						NULL, ln8000_interrupt_handler,
 						IRQF_TRIGGER_FALLING | IRQF_ONESHOT,
 						"ln8000-charger-irq", info);
-		if (ret < 0) {
-			ln_err("request irq for irq=%d failed, ret =%d\n",
-			client->irq, ret);
-			goto err_wakeup;
-		}
-		enable_irq_wake(client->irq);
-#if defined(LN8000_VAC_OV_PATCH)
-		INIT_DELAYED_WORK(&info->vac_ov_work, vac_ov_control_work);
-#endif
-	} else {
-		ln_info("don't support isr(irq=%d)\n", info->client->irq);
+		if (ret)
+			goto err_psy;
+
+		ret = device_init_wakeup(info->dev, true);
+		if (ret)
+			goto err_irq;
 	}
-#if defined(LN8000_RCP_PATCH)
-	INIT_DELAYED_WORK(&info->rcp_work, rcp_control_work);
-#endif
-
-	INIT_DELAYED_WORK(&info->ovp_detect_work, ovp_detect_work);
-
-	INIT_DELAYED_WORK(&info->vcell_work, get_vcell_work);
-	schedule_delayed_work(&info->vcell_work, msecs_to_jiffies(1000));
-
-	device_init_wakeup(info->dev, 1);
 
 	ret = ln8000_create_debugfs_entries(info);
-	if (IS_ERR_VALUE((unsigned long)ret)) {
-		goto err_wakeup;
-	}
+	if (ret)
+		goto err_debugfs;
 
 	determine_initial_status(info);
+	schedule_delayed_work(&info->vcell_work, msecs_to_jiffies(1000));
 
 	return 0;
 
-err_wakeup:
-	if (client->irq) {
-		free_irq(client->irq, info);
-		if (info->pdata->irq_gpio) {
-			gpiod_put(info->pdata->irq_gpio);
-		}
-	}
+err_debugfs:
+	debugfs_remove_recursive(info->debug_root);
+	device_init_wakeup(info->dev, false);
+err_irq:
+	if (client->irq)
+		devm_free_irq(info->dev, client->irq, info);
 err_psy:
+	ln8000_stop_work(info);
 	power_supply_unregister(info->psy_chg);
-
 err_cleanup:
 	i2c_set_clientdata(client, NULL);
 	mutex_destroy(&info->data_lock);
@@ -1706,18 +1702,13 @@ static void ln8000_remove(struct i2c_client *client)
 {
 	struct ln8000_info *info = i2c_get_clientdata(client);
 
-	ln8000_change_opmode(info, LN8000_OPMODE_STANDBY);
-
 	debugfs_remove_recursive(info->debug_root);
-
-	if (client->irq) {
-		free_irq(client->irq, info);
-		if (info->pdata->irq_gpio) {
-			gpiod_put(info->pdata->irq_gpio);
-		}
-	}
-
+	device_init_wakeup(info->dev, false);
+	if (client->irq)
+		devm_free_irq(info->dev, client->irq, info);
+	ln8000_stop_work(info);
 	power_supply_unregister(info->psy_chg);
+	ln8000_change_opmode(info, LN8000_OPMODE_STANDBY);
 	i2c_set_clientdata(info->client, NULL);
 
 	mutex_destroy(&info->data_lock);
@@ -1729,17 +1720,23 @@ static void ln8000_shutdown(struct i2c_client *client)
 {
 	struct ln8000_info *info = i2c_get_clientdata(client);
 
+	if (client->irq)
+		disable_irq(client->irq);
+	ln8000_stop_work(info);
 	ln8000_change_opmode(info, LN8000_OPMODE_STANDBY);
-	pr_err("ln8000 shutdown success\n");
 }
 
 #if defined(CONFIG_PM)
 static int ln8000_suspend(struct device *dev)
 {
 	struct ln8000_info *info = dev_get_drvdata(dev);
+	int ret;
 
-	if (device_may_wakeup(dev) && info->client->irq)
-		enable_irq_wake(info->client->irq);
+	if (device_may_wakeup(dev) && info->client->irq) {
+		ret = enable_irq_wake(info->client->irq);
+		if (ret)
+			return ret;
+	}
 
 	ln8000_irq_sleep(info, 1);
 

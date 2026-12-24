@@ -886,7 +886,8 @@ static int ov08d10_set_ctrl_flip(struct ov08d10 *ov08d10, u32 ctrl_val)
 	if (ret < 0)
 		return ret;
 
-	val = ret | (ctrl_val & OV08D10_REG_FLIP_MASK);
+	val = (ret & ~OV08D10_REG_FLIP_MASK) |
+	      (ctrl_val & OV08D10_REG_FLIP_MASK);
 
 	ret = i2c_smbus_write_byte_data(client, OV08D10_REG_PAGE, 0x01);
 	if (ret < 0)

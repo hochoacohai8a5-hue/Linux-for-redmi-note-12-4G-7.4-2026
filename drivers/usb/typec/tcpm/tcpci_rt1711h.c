@@ -258,7 +258,7 @@ static irqreturn_t rt1711h_irq(int irq, void *dev_id)
 	bool cc_handled = false;
 	irqreturn_t result;
 	int ret;
-	u16 alert;
+	u16 alert = 0;
 	u8 status;
 	struct rt1711h_chip *chip = dev_id;
 
@@ -285,6 +285,11 @@ static irqreturn_t rt1711h_irq(int irq, void *dev_id)
 out:
 	/* The core no longer sees a CC change we acknowledged above. */
 	result = tcpci_irq(chip->tcpci);
+	if (!cc_handled && result == IRQ_NONE)
+		dev_warn_ratelimited(chip->dev,
+				     "Unhandled IRQ %d: initial ALERT %#x, CC check %d\n",
+				     irq, alert, ret);
+
 	return cc_handled ? IRQ_HANDLED : result;
 }
 

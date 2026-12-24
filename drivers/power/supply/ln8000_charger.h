@@ -346,7 +346,6 @@ struct ln8000_info {
 	int	tbat_uV;                /* BAT temperature (NTC, uV) */
 	int	tbus_uV;                /* BUS temperature (NTC, uV) */
 	int	tdie_dC;                /* die temperature (deci-Celsius) */
-	int	vbat_uV;                /* battery voltage (uV) */
 	int	vbus_uV;                /* input voltage (uV) */
 	int	iin_uA;                 /* input current (uV) */
 
@@ -354,7 +353,6 @@ struct ln8000_info {
 	struct delayed_work vac_ov_work;
 	struct delayed_work rcp_work;
 	struct delayed_work ovp_detect_work;
-	struct delayed_work vcell_work;
 	bool vac_ov_work_on;
 
 	/* for restore reg_init_val */

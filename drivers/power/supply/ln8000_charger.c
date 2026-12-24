@@ -1356,14 +1356,6 @@ static int ln8000_irq_init(struct ln8000_info *info)
 
 	return 0;
 }
-static void get_vcell_work(struct work_struct *work)
-{
-	struct ln8000_info *info = container_of(work, struct ln8000_info, vcell_work.work);
-
-	ln8000_get_adc_data(info, LN8000_ADC_CH_VBAT, &info->vbat_uV);
-
-	schedule_delayed_work(&info->vcell_work, msecs_to_jiffies(1000));
-}
 
 #if defined(LN8000_RCP_PATCH)
 static void rcp_control_work(struct work_struct *work)
@@ -1616,7 +1608,6 @@ static void ln8000_stop_work(struct ln8000_info *info)
 	disable_delayed_work_sync(&info->rcp_work);
 #endif
 	disable_delayed_work_sync(&info->ovp_detect_work);
-	disable_delayed_work_sync(&info->vcell_work);
 }
 
 static int ln8000_probe(struct i2c_client *client)
@@ -1679,7 +1670,6 @@ static int ln8000_probe(struct i2c_client *client)
 	INIT_DELAYED_WORK(&info->rcp_work, rcp_control_work);
 #endif
 	INIT_DELAYED_WORK(&info->ovp_detect_work, ovp_detect_work);
-	INIT_DELAYED_WORK(&info->vcell_work, get_vcell_work);
 
 	ret = ln8000_irq_init(info);
 	if (ret < 0)
@@ -1707,7 +1697,6 @@ static int ln8000_probe(struct i2c_client *client)
 		goto err_debugfs;
 
 	determine_initial_status(info);
-	schedule_delayed_work(&info->vcell_work, msecs_to_jiffies(1000));
 
 	return 0;
 

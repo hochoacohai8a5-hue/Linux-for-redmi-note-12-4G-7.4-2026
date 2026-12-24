@@ -977,7 +977,8 @@ static int ln8000_charger_get_property(struct power_supply *psy,
 		val->intval = ret;
 		break;
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
-		break;
+		/* No battery current setpoint is exposed by this driver. */
+		return -ENODATA;
 	default:
 		return -EINVAL;
 	}
@@ -1044,11 +1045,6 @@ static int ln8000_charger_set_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE:
 		ret = ln8000_set_vbat_float(info, val->intval);
 		break;
-	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
-		//ret = ln8000_set_iin_limit(info, val->intval);
-		break;
-	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
-		break;
 	default:
 		ret = -EINVAL;
 		break;
@@ -1067,8 +1063,6 @@ static int ln8000_charger_is_writeable(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_ONLINE:
 	case POWER_SUPPLY_PROP_STATUS:
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE:
-	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
-	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
 		ret = 1;
 		break;
 	default:

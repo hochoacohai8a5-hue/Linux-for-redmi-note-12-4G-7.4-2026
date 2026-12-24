@@ -11,6 +11,7 @@
 #include <linux/power/bq25890_charger.h>
 #include <linux/regmap.h>
 #include <linux/regulator/driver.h>
+#include <linux/rwsem.h>
 #include <linux/types.h>
 #include <linux/gpio/consumer.h>
 #include <linux/interrupt.h>
@@ -140,6 +141,9 @@ struct bq25890_device {
 	struct bq25890_state state;
 
 	struct mutex lock; /* protect state data */
+	/* Drain property access, including ADC polling outside lock, for sleep. */
+	struct rw_semaphore pm_lock;
+	bool suspended;
 };
 
 static DEFINE_IDR(bq25890_id);
@@ -546,6 +550,10 @@ static int bq25890_power_supply_get_property(struct power_supply *psy,
 	struct bq25890_state state;
 	int ret;
 
+	guard(rwsem_read)(&bq->pm_lock);
+	if (bq->suspended)
+		return -ENODATA;
+
 	bq25890_update_state(bq, psp, &state);
 
 	switch (psp) {
@@ -651,7 +659,7 @@ static int bq25890_power_supply_get_property(struct power_supply *psy,
 		val->intval = bq25890_find_val(ret, TBL_ICHG);
 
 		/* When temperature is too low, charge current is decreased */
-		if (bq->state.ntc_fault == NTC_FAULT_COOL) {
+		if (state.ntc_fault == NTC_FAULT_COOL) {
 			ret = bq25890_field_read(bq, F_JEITA_ISET);
 			if (ret < 0)
 				return ret;
@@ -747,6 +755,10 @@ static int bq25890_power_supply_set_property(struct power_supply *psy,
 	struct bq25890_state state;
 	int maxval, ret;
 	u8 lval;
+
+	guard(rwsem_read)(&bq->pm_lock);
+	if (bq->suspended)
+		return -EBUSY;
 
 	switch (psp) {
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
@@ -920,6 +932,11 @@ static irqreturn_t bq25890_irq_handler_thread(int irq, void *private)
 {
 	struct bq25890_device *bq = private;
 	irqreturn_t ret;
+
+	/* Resume samples the complete state, including any pending edge. */
+	guard(rwsem_read)(&bq->pm_lock);
+	if (bq->suspended)
+		return IRQ_HANDLED;
 
 	mutex_lock(&bq->lock);
 	ret = __bq25890_handle_irq(bq);
@@ -1586,6 +1603,7 @@ static int bq25890_probe(struct i2c_client *client)
 	bq->id = -1;
 
 	mutex_init(&bq->lock);
+	init_rwsem(&bq->pm_lock);
 	INIT_DELAYED_WORK(&bq->pump_express_work, bq25890_pump_express_work);
 
 	bq->rmap = devm_regmap_init_i2c(client, &bq25890_regmap_config);
@@ -1700,12 +1718,18 @@ static void bq25890_shutdown(struct i2c_client *client)
 static int bq25890_suspend(struct device *dev)
 {
 	struct bq25890_device *bq = dev_get_drvdata(dev);
+	int ret;
 
+	guard(rwsem_write)(&bq->pm_lock);
 	/*
 	 * If charger is removed, while in suspend, make sure ADC is disabled
 	 * since it consumes slightly more power.
 	 */
-	return bq25890_field_write(bq, F_CONV_RATE, 0);
+	ret = bq25890_field_write(bq, F_CONV_RATE, 0);
+	if (!ret)
+		bq->suspended = true;
+
+	return ret;
 }
 
 static int bq25890_resume(struct device *dev)
@@ -1713,14 +1737,16 @@ static int bq25890_resume(struct device *dev)
 	int ret;
 	struct bq25890_device *bq = dev_get_drvdata(dev);
 
+	guard(rwsem_write)(&bq->pm_lock);
+	bq->suspended = false;
 	mutex_lock(&bq->lock);
 
 	ret = bq25890_get_chip_state(bq, &bq->state);
 	if (ret < 0)
 		goto unlock;
 
-	/* Re-enable ADC only if charger is plugged in. */
-	if (bq->state.online) {
+	/* Match the continuous conversion policy in __bq25890_handle_irq(). */
+	if (bq->state.online && !bq->state.hiz) {
 		ret = bq25890_field_write(bq, F_CONV_RATE, 1);
 		if (ret < 0)
 			goto unlock;

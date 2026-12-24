@@ -110,6 +110,9 @@ struct ov08d10_mode {
 
 	/* Number of data lanes */
 	u8 data_lanes;
+
+	/* Source rectangle before binning, in native pixel coordinates. */
+	struct v4l2_rect crop;
 };
 
 /* 3280x2460, 3264x2448 need 720Mbps/lane, 2 lanes - 19.2 MHz */
@@ -621,6 +624,7 @@ static const struct ov08d10_lane_cfg lane_cfg_2 = {
 	{{
 		.width = 3280,
 		.height = 2460,
+		.crop = { .left = 4, .top = 8, .width = 3280, .height = 2460 },
 		.hts = 1840,
 		.vts_def = 2504,
 		.vts_min = 2504,
@@ -634,6 +638,7 @@ static const struct ov08d10_lane_cfg lane_cfg_2 = {
 	{
 		.width = 3264,
 		.height = 2448,
+		.crop = { .left = 12, .top = 16, .width = 3264, .height = 2448 },
 		.hts = 1840,
 		.vts_def = 2504,
 		.vts_min = 2504,
@@ -647,6 +652,7 @@ static const struct ov08d10_lane_cfg lane_cfg_2 = {
 	{
 		.width = 1632,
 		.height = 1224,
+		.crop = { .left = 12, .top = 16, .width = 3264, .height = 2448 },
 		.hts = 1912,
 		.vts_def = 3736,
 		.vts_min = 3736,
@@ -1212,6 +1218,7 @@ static int ov08d10_set_format(struct v4l2_subdev *sd,
 	if (fmt->which == V4L2_SUBDEV_FORMAT_TRY) {
 		*v4l2_subdev_state_get_format(sd_state, fmt->pad) =
 								fmt->format;
+		*v4l2_subdev_state_get_crop(sd_state, fmt->pad) = mode->crop;
 	} else {
 		ov08d10->cur_mode = mode;
 		__v4l2_ctrl_s_ctrl(ov08d10->link_freq, mode->link_freq_index);
@@ -1300,6 +1307,40 @@ static int ov08d10_enum_frame_size(struct v4l2_subdev *sd,
 	return 0;
 }
 
+static int ov08d10_get_selection(struct v4l2_subdev *sd,
+				 const struct v4l2_subdev_client_info *ci,
+				 struct v4l2_subdev_state *sd_state,
+				 struct v4l2_subdev_selection *sel)
+{
+	struct ov08d10 *ov08d10 = to_ov08d10(sd);
+
+	if (sel->pad)
+		return -EINVAL;
+
+	switch (sel->target) {
+	case V4L2_SEL_TGT_NATIVE_SIZE:
+		sel->r = (struct v4l2_rect) { .width = 3288, .height = 2476 };
+		return 0;
+	case V4L2_SEL_TGT_CROP_BOUNDS:
+	case V4L2_SEL_TGT_CROP_DEFAULT:
+		sel->r = (struct v4l2_rect) {
+			.left = 4, .top = 8, .width = 3280, .height = 2464,
+		};
+		return 0;
+	case V4L2_SEL_TGT_CROP:
+		if (sel->which == V4L2_SUBDEV_FORMAT_TRY) {
+			sel->r = *v4l2_subdev_state_get_crop(sd_state, 0);
+		} else {
+			mutex_lock(&ov08d10->mutex);
+			sel->r = ov08d10->cur_mode->crop;
+			mutex_unlock(&ov08d10->mutex);
+		}
+		return 0;
+	default:
+		return -EINVAL;
+	}
+}
+
 static int ov08d10_open(struct v4l2_subdev *sd, struct v4l2_subdev_fh *fh)
 {
 	struct ov08d10 *ov08d10 = to_ov08d10(sd);
@@ -1307,6 +1348,7 @@ static int ov08d10_open(struct v4l2_subdev *sd, struct v4l2_subdev_fh *fh)
 	mutex_lock(&ov08d10->mutex);
 	ov08d10_update_pad_format(ov08d10, &ov08d10->priv_lane->sp_modes[0],
 				  v4l2_subdev_state_get_format(fh->state, 0));
+	*v4l2_subdev_state_get_crop(fh->state, 0) = ov08d10->priv_lane->sp_modes[0].crop;
 	mutex_unlock(&ov08d10->mutex);
 
 	return 0;
@@ -1317,6 +1359,7 @@ static const struct v4l2_subdev_video_ops ov08d10_video_ops = {
 };
 
 static const struct v4l2_subdev_pad_ops ov08d10_pad_ops = {
+	.get_selection = ov08d10_get_selection,
 	.set_fmt = ov08d10_set_format,
 	.get_fmt = ov08d10_get_format,
 	.enum_mbus_code = ov08d10_enum_mbus_code,

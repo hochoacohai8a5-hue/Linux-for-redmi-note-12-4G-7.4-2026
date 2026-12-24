@@ -915,13 +915,17 @@ static int ln8000_enter_STANDBY(struct ln8000_info *info)
 
 static int psy_chg_get_it_bus_error_status(struct ln8000_info *info)
 {
-	ln8000_get_adc_data(info, LN8000_ADC_CH_VIN, &info->vbus_uV);
+	int ret, vbus_uv;
 
-	if (info->vbus_uV < 6000000) {
+	ret = ln8000_get_adc_data(info, LN8000_ADC_CH_VIN, &vbus_uv);
+	if (ret < 0)
+		return ret;
+
+	if (vbus_uv < 6000000)
 		return VBUS_ERROR_LOW;
-	} else if (info->vbus_uV > 13000000) {
+	if (vbus_uv > 13000000)
 		return VBUS_ERROR_HIGHT;
-		}
+
 	return VBUS_ERROR_NONE;
 }
 
@@ -967,7 +971,10 @@ static int ln8000_charger_get_property(struct power_supply *psy,
 		val->strval = ln8000_dev_name[info->dev_role];
 		break;
 	case POWER_SUPPLY_PROP_CHARGE_COUNTER:
-		val->intval = psy_chg_get_it_bus_error_status(info);
+		ret = psy_chg_get_it_bus_error_status(info);
+		if (ret < 0)
+			return ret;
+		val->intval = ret;
 		break;
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
 		break;

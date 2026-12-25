@@ -344,6 +344,7 @@ static int rt1711h_probe(struct i2c_client *client)
 	if (IS_ERR(chip->vbus))
 		return PTR_ERR(chip->vbus);
 
+	chip->data.handle_fault_and_overflow = true;
 	chip->data.init = rt1711h_init;
 	chip->data.set_vbus = rt1711h_set_vbus;
 	chip->data.set_vconn = rt1711h_set_vconn;

@@ -715,7 +715,7 @@ static int tcpci_init(struct tcpc_dev *tcpc)
 	return 0;
 }
 
-static int tcpci_receive_message(struct tcpci *tcpci, u16 status)
+static int tcpci_receive_message(struct tcpci *tcpci, u16 rx_ack)
 {
 	struct pd_message msg;
 	unsigned int cnt, payload_cnt;
@@ -757,8 +757,7 @@ static int tcpci_receive_message(struct tcpci *tcpci, u16 status)
 		return ret;
 
 	/* TCPCI 4.7.5: acknowledge overflow and the received message together. */
-	ret = tcpci_write16(tcpci, TCPC_ALERT, TCPC_ALERT_RX_STATUS |
-			    (status & TCPC_ALERT_RX_BUF_OVF));
+	ret = tcpci_write16(tcpci, TCPC_ALERT, rx_ack);
 	if (ret < 0)
 		return ret;
 
@@ -786,7 +785,7 @@ static int tcpci_ack_fault(struct tcpci *tcpci)
 irqreturn_t tcpci_irq(struct tcpci *tcpci)
 {
 	int rx_err = 0;
-	u16 status, clear, enabled;
+	u16 status, clear, rx_ack;
 	int ret;
 	int irq_ret;
 	unsigned int raw;
@@ -798,37 +797,34 @@ irqreturn_t tcpci_irq(struct tcpci *tcpci)
 	irq_ret = status & tcpci->alert_mask;
 
 process_status:
+	rx_ack = TCPC_ALERT_RX_STATUS;
 	clear = status & ~TCPC_ALERT_RX_STATUS;
-	enabled = 0;
 	/*
-	 * Some controllers, including RT1711H, unmask additional interrupts
-	 * outside tcpci_init(). Check the hardware mask only on those events.
-	 * Keep them out of the drain loop so a stuck fault cannot spin here.
+	 * Only drivers that unmask these alerts opt into handling them.
+	 * Keep them outside the drain mask so a persistent fault cannot
+	 * spin in this thread.
 	 */
-	if (status & (TCPC_ALERT_FAULT | TCPC_ALERT_RX_BUF_OVF)) {
-		ret = tcpci_read16(tcpci, TCPC_ALERT_MASK, &enabled);
-		if (ret < 0)
-			enabled = 0;
-
-		if ((status & TCPC_ALERT_FAULT) &&
-		    (!(enabled & TCPC_ALERT_FAULT) || tcpci_ack_fault(tcpci)))
+	if (tcpci->data->handle_fault_and_overflow) {
+		if ((status & TCPC_ALERT_FAULT) && tcpci_ack_fault(tcpci))
 			clear &= ~TCPC_ALERT_FAULT;
 
-		if (status & enabled & TCPC_ALERT_RX_BUF_OVF)
+		if (status & TCPC_ALERT_RX_BUF_OVF) {
 			dev_warn_ratelimited(tcpci->dev, "RX buffer overflow\n");
-
-		/* Defer both bits until all bytes have been retrieved. */
-		if (status & TCPC_ALERT_RX_STATUS)
-			clear &= ~TCPC_ALERT_RX_BUF_OVF;
-		else if (status & enabled & TCPC_ALERT_RX_BUF_OVF)
-			clear |= TCPC_ALERT_RX_STATUS;
+			if (status & TCPC_ALERT_RX_STATUS) {
+				clear &= ~TCPC_ALERT_RX_BUF_OVF;
+				rx_ack |= TCPC_ALERT_RX_BUF_OVF;
+			} else {
+				clear |= TCPC_ALERT_RX_STATUS;
+			}
+		}
 	}
 
 	if (clear) {
 		ret = tcpci_write16(tcpci, TCPC_ALERT, clear);
 		if (ret < 0)
 			return IRQ_RETVAL(irq_ret);
-		irq_ret |= clear & enabled & (TCPC_ALERT_FAULT | TCPC_ALERT_RX_BUF_OVF);
+		if (tcpci->data->handle_fault_and_overflow)
+			irq_ret |= clear & (TCPC_ALERT_FAULT | TCPC_ALERT_RX_BUF_OVF);
 	}
 
 	if (status & TCPC_ALERT_CC_STATUS)
@@ -847,7 +843,7 @@ process_status:
 	}
 
 	if (status & TCPC_ALERT_RX_STATUS)
-		rx_err = tcpci_receive_message(tcpci, status);
+		rx_err = tcpci_receive_message(tcpci, rx_ack);
 
 	if (tcpci->data->vbus_vsafe0v && (status & TCPC_ALERT_EXTENDED_STATUS)) {
 		ret = regmap_read(tcpci->regmap, TCPC_EXTENDED_STATUS, &raw);

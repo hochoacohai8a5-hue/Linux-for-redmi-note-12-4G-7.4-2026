@@ -205,6 +205,9 @@ struct tcpci;
  *		swap following Discover Identity on SOP' occurs.
  *		Return true when the TCPM is allowed to request a Vconn swap
  *		after Discovery Identity on SOP.
+ * @handle_fault_and_overflow:
+ *		Handle FAULT and RX_BUF_OVF when the chip driver unmasks both
+ *		alerts outside the standard TCPCI mask.
  * @set_orientation:
  *		Optional; Enable setting the connector orientation
  *		CONFIG_STANDARD_OUTPUT (0x18) bit0.
@@ -216,6 +219,7 @@ struct tcpci_data {
 	unsigned char vbus_vsafe0v:1;
 	unsigned char cable_comm_capable:1;
 	unsigned char set_orientation:1;
+	unsigned char handle_fault_and_overflow:1;
 
 	int (*init)(struct tcpci *tcpci, struct tcpci_data *data);
 	int (*set_vconn)(struct tcpci *tcpci, struct tcpci_data *data,

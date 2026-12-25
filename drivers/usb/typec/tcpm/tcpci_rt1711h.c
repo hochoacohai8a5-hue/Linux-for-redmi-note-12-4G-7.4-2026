@@ -17,6 +17,8 @@
 #include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
 
+#include "tcpci_sc2150a.h"
+
 #define RT1711H_PHYCTRL1	0x80
 #define RT1711H_PHYCTRL2	0x81
 
@@ -305,6 +307,9 @@ static int rt1711h_sw_reset(struct rt1711h_chip *chip)
 	return 0;
 }
 
+static const struct rt1711h_chip_info rt1711h = {
+};
+
 static void rt1711h_unregister_tcpci_port(void *tcpci);
 
 static int rt1711h_probe(struct i2c_client *client)
@@ -327,6 +332,26 @@ static int rt1711h_probe(struct i2c_client *client)
 						 &rt1711h_regmap_config);
 	if (IS_ERR(chip->data.regmap))
 		return PTR_ERR(chip->data.regmap);
+
+	/*
+	 * Some Xiaomi boards describe both BOM variants as RT1711H.
+	 * Identify Southchip silicon before any Richtek reset or PHY
+	 * writes. In particular, register 0x93 controls VCONN protection
+	 * on Southchip rather than the Richtek CC threshold.
+	 */
+	if (chip->info == &rt1711h) {
+		__le16 vid;
+
+		ret = regmap_raw_read(chip->data.regmap, TCPC_VENDOR_ID, &vid, sizeof(vid));
+		if (ret)
+			return dev_err_probe(&client->dev, ret, "Cannot read TCPC vendor ID\n");
+		if (le16_to_cpu(vid) == SC2150A_VID) {
+			if (!IS_REACHABLE(CONFIG_TYPEC_SC2150A))
+				return dev_err_probe(&client->dev, -ENODEV,
+						     "Southchip TCPC needs TYPEC_SC2150A\n");
+			return sc2150a_register_port(client, chip->data.regmap);
+		}
+	}
 
 	chip->dev = &client->dev;
 	i2c_set_clientdata(client, chip);
@@ -378,9 +403,6 @@ static void rt1711h_unregister_tcpci_port(void *tcpci)
 {
 	tcpci_unregister_port(tcpci);
 }
-
-static const struct rt1711h_chip_info rt1711h = {
-};
 
 static const struct rt1711h_chip_info rt1715 = {
 	.rxdz_sel = RT1711H_BMCIO_RXDZSEL,

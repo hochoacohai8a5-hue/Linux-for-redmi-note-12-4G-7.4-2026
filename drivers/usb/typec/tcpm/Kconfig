@@ -27,6 +27,15 @@ config TYPEC_RT1711H
 	  Type-C Port Controller Manager to provide USB PD and USB
 	  Type-C functionalities.
 
+config TYPEC_SC2150A
+	tristate "Southchip SC2150A Type-C port controller"
+	default TYPEC_RT1711H if ARCH_QCOM
+	help
+	  Enable Type-C and USB PD through TCPM on a Southchip SC2150A.
+	  For boards with an older Richtek device tree, build this driver
+	  into the kernel when TYPEC_RT1711H is built in. The module is
+	  called tcpci_sc2150a.
+
 config TYPEC_MT6360
 	tristate "Mediatek MT6360 Type-C driver"
 	depends on MFD_MT6360

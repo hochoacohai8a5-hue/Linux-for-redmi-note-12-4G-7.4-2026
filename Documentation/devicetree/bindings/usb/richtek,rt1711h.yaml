@@ -4,7 +4,7 @@
 $id: http://devicetree.org/schemas/usb/richtek,rt1711h.yaml#
 $schema: http://devicetree.org/meta-schemas/core.yaml#
 
-title: Richtek RT1711H Type-C Port Switch and Power Delivery controller
+title: Richtek RT1711H and Southchip SC2150A Type-C and Power Delivery controllers
 
 maintainers:
   - Gene Chen <gene_chen@richtek.com>
@@ -22,6 +22,7 @@ properties:
       - enum:
           - richtek,rt1711h
           - richtek,rt1715
+          - southchip,sc2150a
       - items:
           - enum:
               - hynetek,husb311
@@ -33,6 +34,8 @@ properties:
     description:
       RT1711H support PD20, ET7304 and RT1715 support PD30 except Fast Role Swap.
       HUSB311 is a rebrand of RT1711H which is pin and register compatible.
+      SC2150A uses the same external wiring but has its own interrupt
+      registers and PD transmit format. Do not use a Richtek fallback.
 
   reg:
     maxItems: 1
